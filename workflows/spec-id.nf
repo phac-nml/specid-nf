@@ -59,7 +59,7 @@ workflow SPEC_ID {
 
     def kraken2_assigned = KRAKEN2(ch_contigs,  file(params.kraken2.db))
     ch_versions = ch_versions.mix(kraken2_assigned.versions)
-    def conifer_outputs = CONIFER(kraken2_assigned.report, file([params.kraken2.db, params.conifer.required_file].join(File.separator)))
+    def conifer_outputs = CONIFER(kraken2_assigned.kraken2_output, file([params.kraken2.db, params.conifer.required_file].join(File.separator)))
     ch_versions = ch_versions.mix(conifer_outputs.versions)
 
     // Prepare the krona text file
