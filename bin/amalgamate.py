@@ -5,7 +5,7 @@ import pathlib as p
 import pickle
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Protocol, Self, overload
+from typing import Protocol, Self
 
 """
 Amalgamate the outputs of kraken2, Gannon and Gambit
