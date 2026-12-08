@@ -1,10 +1,11 @@
 #! /usr/bin/env python3
 
-from argparse import ArgumentParser
+import argparse
+import pathlib as p
+import pickle
 from collections import defaultdict
 from dataclasses import dataclass
-import pathlib as p
-from typing import Protocol, Self
+from typing import Protocol, Self, overload
 
 """
 Amalgamate the outputs of kraken2, Gannon and Gambit
@@ -34,15 +35,44 @@ class NodesReader:
     Read the nodes.dmp file and return a dictionary of taxon_id to rank.
     """
 
-    def __init__(self, nodes_directory: p.Path) -> None:
-        self._nodes_dmp = nodes_directory / "nodes.dmp"
-        self._citations_dmp = nodes_directory / "citations.dmp"
-        self._names_dmp = nodes_directory / "names.dmp"
-        self.data = self._parse_nodes()
-        self.ncbi_names = self._parse_names()
+    @dataclass(slots=True)
+    class NodeData:
+        nodes_data: list[NodesRow]
+        ncbi_names: defaultdict[int, list[str]]
+
+    def __init__(self, nodes_directory: p.Path | None) -> None:
+        if nodes_directory is not None:
+            self._nodes_dmp: p.Path | None = (
+                nodes_directory / "nodes.dmp" if nodes_directory else None
+            )
+            self._citations_dmp: p.Path | None = (
+                nodes_directory / "citations.dmp" if nodes_directory else None
+            )
+            self._names_dmp: p.Path | None = (
+                nodes_directory / "names.dmp" if nodes_directory else None
+            )
+            self.node_data = NodesReader.NodeData(
+                self._parse_nodes(), self._parse_names()
+            )
+        else:
+            # This will be initialize later
+            self.node_data = NodesReader.NodeData([], defaultdict(list))
+
+    def save_nodes(self, output: p.Path):
+        """Serialize the required nodes data to a pickle file for later use."""
+        with output.open("wb") as pickel_output:
+            pickle.dump(self.node_data, pickel_output, protocol=pickle.HIGHEST_PROTOCOL)
+
+    @classmethod
+    def load_nodes(cls, pickel_data: p.Path) -> Self:
+        with pickel_data.open("rb") as pickel_input:
+            node_data = pickle.loads(pickel_input.read())
+        data = cls(None)
+        data.node_data = node_data
+        return data
 
     def get_nodes_data(self, taxid: int):
-        return self.data[taxid]
+        return self.node_data.nodes_data[taxid]
 
     def _parse_names(self):
         """Parse the ncbi names file."""
@@ -93,7 +123,7 @@ class Conifer2Parser:
     def __init__(self, *args) -> None:
         self._species: str = args[0]
         self._taxon_name: str = args[1]
-        self._taxid: str = args[2]
+        self._taxid: int = args[2]
         self._reads: str = args[3]
         self._p25_conf: str = args[4]
         self._p50_conf: str = args[5]
@@ -157,7 +187,7 @@ class GannonParser:
 
     @property
     def predicted_rank(self) -> str:
-        return self._scientific_name
+        return self._rank
 
 
 class GambitParser:
@@ -195,25 +225,42 @@ class GambitParser:
 
 
 if __name__ == "__main__":
-    parser = ArgumentParser()
-    parser.add_argument("gambit", type=p.Path, help="Gambit path.")
-    parser.add_argument("gannon", type=p.Path, help="Gannon path.")
-    parser.add_argument("conifer", type=p.Path, help="conifer path.")
+    parser = argparse.ArgumentParser()
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    amalgamate_parser = subparsers.add_parser(
+        "amalgamate", help="Amalgamate the outputs of kraken2, Gannon and Gambit"
+    )
+    amalgamate_parser.add_argument("gambit", type=p.Path, help="Gambit path.")
+    amalgamate_parser.add_argument("gannon", type=p.Path, help="Gannon path.")
+    amalgamate_parser.add_argument("conifer", type=p.Path, help="conifer path.")
     # Nodes needs to be compressed or optimized then cached as parsing takes some time
-    parser.add_argument("nodes", type=p.Path, help="Nodes directory")
+    amalgamate_parser.add_argument("nodes", type=p.Path, help="Nodes pickeled file.")
+
+    prep_nodes_parser = subparsers.add_parser(
+        "prep-nodes", help="Prepare the nodes.dmp file for use in amalgamation"
+    )
+    prep_nodes_parser.add_argument("nodes", type=p.Path, help="Nodes directory")
+    prep_nodes_parser.add_argument(
+        "--output", type=p.Path, help="Output pickle path.", required=True
+    )
+
     args = parser.parse_args()
+    match args.command:
+        case "amalgamate":
+            args = parser.parse_args()
 
-    nodes = NodesReader(args.nodes)
-    conifer_data = Conifer2Parser.read_data(args.conifer, nodes)
-    print(conifer_data.ncbi_id)
-    print(conifer_data.predicted_rank)
+            gambit_data = GambitParser.read_data(args.gambit)
+            print(gambit_data.ncbi_id)
+            print(gambit_data.predicted_rank)
+            gannon_data = GannonParser.read_data(args.gannon)
+            print(gannon_data.ncbi_id)
+            print(gannon_data.predicted_rank)
 
-    gambit_data = GambitParser.read_data(args.gambit)
-    print(gambit_data.ncbi_id)
-    print(gambit_data.predicted_rank)
-    gannon_data = GannonParser.read_data(args.gannon)
-    print(gannon_data.ncbi_id)
-    print(gannon_data.predicted_rank)
+            nodes = NodesReader.load_nodes(args.nodes)
 
-    # print(nodes.data)
-    # print(nodes.ncbi_names)
+            conifer_data = Conifer2Parser.read_data(args.conifer, nodes)
+            print(conifer_data.ncbi_id)
+            print(conifer_data.predicted_rank)
+
+        case "prep-nodes":
+            NodesReader(args.nodes).save_nodes(args.output)
